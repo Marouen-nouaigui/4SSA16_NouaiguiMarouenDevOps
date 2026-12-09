@@ -2,8 +2,9 @@ pipeline {
     agent any
 
     environment {
-        IMAGE = 'marouennouaigui/nouaiguimarouen_4ssa16_backend'
-        TAG   = 'latest'
+        IMAGE       = 'marouennouaigui/nouaiguimarouen_4ssa16_backend'
+        TAG         = 'latest'
+        MYSQL_IMAGE = 'marouennouaigui/nouaiguimarouen_4ssa16_mysql:8.4'
     }
 
     stages {
@@ -14,6 +15,24 @@ pipeline {
         stage('Build & Test Maven') {
             steps {
                 dir('backend') { sh 'mvn clean verify' }
+            }
+        }
+
+        stage('SonarQube Analysis') {
+            steps {
+                dir('backend') {
+                    withSonarQubeEnv('sonarqube') {
+                        sh 'mvn org.sonarsource.scanner.maven:sonar-maven-plugin:sonar -Dsonar.projectKey=nouaiguimarouen-backend -Dsonar.projectName="NouaiguiMarouen Backend"'
+                    }
+                }
+            }
+        }
+
+        stage('Quality Gate') {
+            steps {
+                timeout(time: 5, unit: 'MINUTES') {
+                    waitForQualityGate abortPipeline: true
+                }
             }
         }
 
@@ -39,9 +58,10 @@ pipeline {
                     docker network inspect devops-net >/dev/null 2>&1 || docker network create devops-net
                     if [ -z "$(docker ps -q -f 'name=^mysql$')" ]; then
                         docker rm -f mysql 2>/dev/null || true
+                        docker pull $MYSQL_IMAGE
                         docker run -d --name mysql --network devops-net \
                           -e MYSQL_ROOT_PASSWORD=root -e MYSQL_DATABASE=devopsdb \
-                          -v mysql_data:/var/lib/mysql mysql:8.4
+                          -v mysql_data:/var/lib/mysql $MYSQL_IMAGE
                     fi
                     for i in $(seq 1 30); do
                         docker exec mysql mysqladmin ping -h localhost -proot --silent && break
