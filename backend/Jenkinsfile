@@ -13,7 +13,7 @@ pipeline {
 
         stage('Build & Test Maven') {
             steps {
-                dir('backend') { sh 'mvn clean package -DskipTests' }
+                dir('backend') { sh 'mvn clean verify' }
             }
         }
 
