@@ -5,6 +5,7 @@ pipeline {
         IMAGE       = 'marouennouaigui/nouaiguimarouen_4ssa16_backend'
         TAG         = 'latest'
         MYSQL_IMAGE = 'marouennouaigui/nouaiguimarouen_4ssa16_mysql:8.4'
+        KUBECONFIG  = '/var/lib/jenkins/.kube/config'
     }
 
     stages {
@@ -38,7 +39,9 @@ pipeline {
 
         stage('Docker Build') {
             steps {
-                dir('backend') { sh 'docker build -t $IMAGE:$TAG .' }
+                dir('backend') {
+                    sh 'docker build -t $IMAGE:$TAG -t $IMAGE:$BUILD_NUMBER .'
+                }
             }
         }
 
@@ -47,6 +50,7 @@ pipeline {
                 withCredentials([usernamePassword(credentialsId: 'dockerhub-creds',
                         usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS')]) {
                     sh 'echo "$DOCKER_PASS" | docker login -u "$DOCKER_USER" --password-stdin'
+                    retry(3) { sh 'docker push $IMAGE:$BUILD_NUMBER' }
                     retry(3) { sh 'docker push $IMAGE:$TAG' }
                 }
             }
@@ -75,13 +79,12 @@ pipeline {
             steps {
                 sh '''
                     docker rm -f backend-app 2>/dev/null || true
-                    docker pull $IMAGE:$TAG
                     docker run -d --name backend-app --network devops-net -p 8089:8080 \
                       -e SPRING_DATASOURCE_URL="jdbc:mysql://mysql:3306/devopsdb?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true" \
                       -e SPRING_DATASOURCE_USERNAME=root \
                       -e SPRING_DATASOURCE_PASSWORD=root \
                       -e SPRING_JPA_HIBERNATE_DDL_AUTO=update \
-                      $IMAGE:$TAG
+                      $IMAGE:$BUILD_NUMBER
                 '''
             }
         }
@@ -90,7 +93,21 @@ pipeline {
             steps {
                 sh 'timeout 120 sh -c "until docker logs backend-app 2>&1 | grep -q Started; do sleep 3; done"'
                 sh 'docker ps'
-                sh 'docker logs backend-app'
+            }
+        }
+
+        stage('Deploy to Kubernetes') {
+            steps {
+                sh '''
+                    set -e
+                    kubectl get nodes
+                    docker save -o backend-image.tar $IMAGE:$BUILD_NUMBER
+                    docker exec -i minikube ctr -n k8s.io images import - < backend-image.tar
+                    rm -f backend-image.tar
+                    kubectl set image deployment/spring-backend spring-backend=$IMAGE:$BUILD_NUMBER -n devops
+                    kubectl rollout status deployment/spring-backend -n devops --timeout=300s
+                    kubectl get pods,svc,deploy,pvc -n devops
+                '''
             }
         }
     }
