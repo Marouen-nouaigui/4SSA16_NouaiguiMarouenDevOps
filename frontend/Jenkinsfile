@@ -70,7 +70,8 @@ pipeline {
                     docker save -o frontend-image.tar $IMAGE:$BUILD_NUMBER
                     docker exec -i minikube ctr -n k8s.io images import - < frontend-image.tar
                     rm -f frontend-image.tar
-                    kubectl set image deployment/frontend frontend=$IMAGE:$BUILD_NUMBER -n devops
+                    kubectl apply -f frontend/k8s/service.yaml
+                    sed "s|IMAGE_PLACEHOLDER|$IMAGE:$BUILD_NUMBER|" frontend/k8s/deployment.yaml | kubectl apply -f -
                     kubectl rollout status deployment/frontend -n devops --timeout=300s
                     kubectl get pods,svc,deploy -n devops
                 '''
