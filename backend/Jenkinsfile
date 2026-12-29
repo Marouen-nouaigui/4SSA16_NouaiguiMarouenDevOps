@@ -104,7 +104,11 @@ pipeline {
                     docker save -o backend-image.tar $IMAGE:$BUILD_NUMBER
                     docker exec -i minikube ctr -n k8s.io images import - < backend-image.tar
                     rm -f backend-image.tar
-                    kubectl set image deployment/spring-backend spring-backend=$IMAGE:$BUILD_NUMBER -n devops
+                    kubectl apply -f backend/k8s/namespace.yaml
+                    kubectl get secret mysql-secret -n devops
+                    kubectl apply -f backend/k8s/mysql/
+                    kubectl apply -f backend/k8s/app/configmap.yaml -f backend/k8s/app/service.yaml
+                    sed "s|IMAGE_PLACEHOLDER|$IMAGE:$BUILD_NUMBER|" backend/k8s/app/deployment.yaml | kubectl apply -f -
                     kubectl rollout status deployment/spring-backend -n devops --timeout=300s
                     kubectl get pods,svc,deploy,pvc -n devops
                 '''
