@@ -1,0 +1,84 @@
+pipeline {
+    agent any
+
+    environment {
+        IMAGE            = 'marouennouaigui/nouaiguimarouen_4ssa16_frontend'
+        TAG              = 'latest'
+        KUBECONFIG       = '/var/lib/jenkins/.kube/config'
+        CI               = 'true'
+        NG_CLI_ANALYTICS = 'false'
+    }
+
+    stages {
+        stage('Checkout') {
+            steps { checkout scm }
+        }
+
+        stage('Install dependencies') {
+            steps {
+                dir('frontend') {
+                    retry(3) { sh 'npm ci --prefer-offline --no-audit --no-fund' }
+                }
+            }
+        }
+
+        stage('Unit Tests') {
+            steps {
+                dir('frontend') { sh 'npx ng test --watch=false' }
+            }
+        }
+
+        stage('Build Angular') {
+            steps {
+                dir('frontend') { sh 'npm run build' }
+            }
+        }
+
+        stage('Docker Build') {
+            steps {
+                dir('frontend') {
+                    sh 'docker build -t $IMAGE:$TAG -t $IMAGE:$BUILD_NUMBER .'
+                }
+            }
+        }
+
+        stage('Docker Push') {
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'dockerhub-creds',
+                        usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS')]) {
+                    sh 'echo "$DOCKER_PASS" | docker login -u "$DOCKER_USER" --password-stdin'
+                    retry(3) { sh 'docker push $IMAGE:$BUILD_NUMBER' }
+                    retry(3) { sh 'docker push $IMAGE:$TAG' }
+                }
+            }
+        }
+
+        stage('Deploy frontend-app') {
+            steps {
+                sh '''
+                    docker rm -f frontend-app 2>/dev/null || true
+                    docker run -d --name frontend-app -p 4200:80 $IMAGE:$BUILD_NUMBER
+                    curl -sSf -o /dev/null --retry 10 --retry-delay 2 --retry-all-errors http://localhost:4200
+                '''
+            }
+        }
+
+        stage('Deploy to Kubernetes') {
+            steps {
+                sh '''
+                    set -e
+                    docker save -o frontend-image.tar $IMAGE:$BUILD_NUMBER
+                    docker exec -i minikube ctr -n k8s.io images import - < frontend-image.tar
+                    rm -f frontend-image.tar
+                    kubectl set image deployment/frontend frontend=$IMAGE:$BUILD_NUMBER -n devops
+                    kubectl rollout status deployment/frontend -n devops --timeout=300s
+                    kubectl get pods,svc,deploy -n devops
+                '''
+            }
+        }
+    }
+
+    post {
+        always { sh 'docker logout || true' }
+    }
+}
